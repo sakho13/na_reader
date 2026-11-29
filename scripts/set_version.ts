@@ -10,7 +10,8 @@ import { pathToFileURL } from "node:url"
 
 /**
  * タグ名（v1.2.3）またはバージョン文字列（1.2.3）を Chrome 拡張機能の version として検証して返す。
- * Chrome の version は 1〜4 個のドット区切りの整数で、各値は 0〜65535、先頭の 0 は不可。
+ * Chrome の version は 1〜4 個のドット区切りの整数で、各値は 0〜65535、先頭の 0 は不可、
+ * すべて 0 も不可。
  * https://developer.chrome.com/docs/extensions/reference/manifest/version
  */
 export function parseVersion(input: string): string {
@@ -19,7 +20,8 @@ export function parseVersion(input: string): string {
   const valid =
     parts.length >= 1 &&
     parts.length <= 4 &&
-    parts.every((p) => /^(0|[1-9]\d*)$/.test(p) && Number(p) <= 65535)
+    parts.every((p) => /^(0|[1-9]\d*)$/.test(p) && Number(p) <= 65535) &&
+    parts.some((p) => Number(p) > 0)
   if (!valid) {
     throw new Error(
       `"${input}" は Chrome 拡張機能の version として使えません（例: v1.2.3）`,
