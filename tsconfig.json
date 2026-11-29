@@ -2,17 +2,23 @@
   "compilerOptions": {
     "target": "ESNext",
     "module": "ESNext",
-    "outDir": "dist",
+    "noEmit": true,
     "strict": true,
     "allowJs": true,
-    "declaration": false,
     "esModuleInterop": true,
-    "sourceMap": true,
-    "moduleResolution": "node",
+    "moduleResolution": "Bundler",
     "baseUrl": ".",
     "paths": {
       "@/*": ["./*"]
     }
   },
-  "include": ["background", "content_scripts", "popup", "base"]
+  "include": [
+    "background",
+    "content_scripts",
+    "popup",
+    "base",
+    "scripts",
+    "tests",
+    "vitest.config.ts"
+  ]
 }
