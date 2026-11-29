@@ -17,6 +17,7 @@
     "content_scripts",
     "popup",
     "base",
+    "scripts",
     "tests",
     "vitest.config.ts"
   ]
