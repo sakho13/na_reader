@@ -6,6 +6,7 @@ name: Release
 #   3. develop → main の PR を作る（すでに開いていればコメントを付ける）
 # ストアへの upload は zip をダウンロードしてダッシュボードから行う。
 # 手動実行（workflow_dispatch）では指定したバージョンで zip を作り、Actions の Artifact にだけ置く。
+# Artifact には zip を展開したファイルを入れるので、ダウンロードした zip をそのままストアにアップロードできる。
 # 手順は .github/RELEASE.md を参照。
 
 on:
@@ -59,9 +60,12 @@ jobs:
         run: npm test
 
       - name: Set manifest version
+        id: version
         env:
           VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
-        run: npm run set-version -- "$VERSION"
+        run: |
+          npm run set-version -- "$VERSION"
+          echo "version=$(node -p "require('./manifest.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Install 7-Zip
         run: command -v 7z || (sudo apt-get update && sudo apt-get install -y p7zip-full)
@@ -72,10 +76,15 @@ jobs:
           unzip -l "$ZIP"
           unzip -p "$ZIP" manifest.json | grep '"version"'
 
+      # Artifact は GitHub が zip で包むので、zip ではなく展開したファイルを入れる。
+      # ダウンロードした zip のルートに manifest.json が来て、そのままストアにアップロードできる。
+      - name: Extract package for artifact
+        run: unzip -q "$ZIP" -d package
+
       - uses: actions/upload-artifact@v4
         with:
-          name: na_reader
-          path: ${{ env.ZIP }}
+          name: na_reader-v${{ steps.version.outputs.version }}
+          path: package/
 
       - name: Create draft release
         if: github.event_name == 'push'

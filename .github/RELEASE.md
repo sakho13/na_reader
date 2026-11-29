@@ -20,7 +20,9 @@
 
 ## 試しにビルドだけしたいとき
 
-Actions > Release > Run workflow で、バージョンを指定して実行する。zip は実行結果の Artifact に置かれ、Release も PR も作られない。
+Actions > Release > Run workflow で、バージョンを指定して実行する。Release も PR も作られない。
+実行結果の Artifact（`na_reader-v1.0.2`）をダウンロードすると、ルートに `manifest.json` がある zip になっているので、そのままストアにアップロードできる。
+タグの push でも同じ Artifact が作られる。
 
 ## 初回の準備
 
