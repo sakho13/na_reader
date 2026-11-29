@@ -11,6 +11,7 @@
     "build": "esbuild content_scripts/content_script.ts popup/popup.ts --bundle --format=iife --target=chrome120 --outbase=. --outdir=dist --sourcemap",
     "build:release": "npm run prebuild && esbuild content_scripts/content_script.ts popup/popup.ts --bundle --format=iife --target=chrome120 --outbase=. --outdir=dist --minify",
     "prepack": "node -e \"require('fs').rmSync('na_reader.zip',{force:true})\" && npm run build:release",
+    "set-version": "node scripts/set_version.ts",
     "pack": "7z a na_reader.zip manifest.json dist icons popup/popup.html popup/popup.css content_scripts/content_script.css"
   },
   "type": "module",

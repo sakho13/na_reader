@@ -1,0 +1,124 @@
+name: Release
+
+# develop で v* タグを push すると、
+#   1. タグのバージョンを manifest.json に書き込んでから配布 zip を作る
+#   2. Draft の GitHub Release を作り、zip を添付する
+#   3. develop → main の PR を作る（すでに開いていればコメントを付ける）
+# ストアへの upload は zip をダウンロードしてダッシュボードから行う。
+# 手動実行（workflow_dispatch）では指定したバージョンで zip を作り、Actions の Artifact にだけ置く。
+# 手順は .github/RELEASE.md を参照。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "zip に書き込むバージョン（例: 1.0.2）"
+        required: true
+        type: string
+
+permissions:
+  contents: write # Release の作成
+  pull-requests: write # develop → main の PR の作成
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      ZIP: na_reader.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # タグが develop 上にあるかの確認に履歴が必要
+
+      - name: Check tag is on develop
+        if: github.event_name == 'push'
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/develop; then
+            echo "::error::タグ $GITHUB_REF_NAME が develop 上のコミットを指していません"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Set manifest version
+        env:
+          VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+        run: npm run set-version -- "$VERSION"
+
+      - name: Install 7-Zip
+        run: command -v 7z || (sudo apt-get update && sudo apt-get install -y p7zip-full)
+
+      - name: Pack
+        run: |
+          npm run pack
+          unzip -l "$ZIP"
+          unzip -p "$ZIP" manifest.json | grep '"version"'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: na_reader
+          path: ${{ env.ZIP }}
+
+      - name: Create draft release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if is_draft=$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null); then
+            # 再実行時は既存の Draft の zip を差し替える
+            if [ "$is_draft" != true ]; then
+              echo "::error::Release $TAG はすでに公開されています"
+              exit 1
+            fi
+            gh release upload "$TAG" "$ZIP" --clobber
+          else
+            gh release create "$TAG" "$ZIP" --draft --verify-tag --generate-notes --title "$TAG"
+          fi
+
+      - name: Create pull request to main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          RELEASE_URL=$(gh release view "$TAG" --json url -q .url)
+          BODY=$(cat <<EOF
+          ## リリース $TAG
+
+          - Draft Release: $RELEASE_URL
+          - ビルド: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          ### 手順
+          - [ ] Draft Release の \`$ZIP\` をデベロッパーダッシュボードからアップロードし、審査に提出する
+          - [ ] この PR をマージする
+          - [ ] Draft Release を公開する
+          EOF
+          )
+
+          existing=$(gh pr list --base main --head develop --state open --json number -q '.[0].number')
+          if [ -n "$existing" ]; then
+            gh pr comment "$existing" --body "$BODY"
+          else
+            gh pr create --base main --head develop --title "Release $TAG" --body "$BODY"
+          fi
