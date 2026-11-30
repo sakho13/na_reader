@@ -1,0 +1,37 @@
+<!doctype html>
+<!--
+  前書き・後書きがある短編作品の本文ページ（https://ncode.syosetu.com/{ncode}/）の構造を再現したもの。
+  2026-11 時点の実ページの DOM 構造に合わせている。本文はダミー。
+  実ページと同じく <p> の中には余計な空白・改行を入れないこと（Prettier の対象外にしている）。
+-->
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<title>前書き付きのテスト短編</title>
+</head>
+<body>
+<div class="js-customlayout1 p-novelmain">
+<article class="p-novel">
+<h1 class="p-novel__title">前書き付きのテスト短編</h1>
+
+<div class="p-novel__author">作者：<a href="https://mypage.syosetu.com/0000000/">テスト</a></div>
+
+<div class="p-novel__date-published">掲載日：2026/11/01</div><!-- /.p-novel__date-published -->
+
+<div class="p-novel__body">
+<div class="js-novel-text p-novel__text p-novel__text--preface">
+<p id="Lp1">前書きの文章です。</p>
+</div>
+
+<div class="js-novel-text p-novel__text">
+<p id="L1">　短編の本文の一行目です。</p>
+<p id="L2">　短編の本文の二行目です。</p>
+</div>
+<div class="js-novel-text p-novel__text p-novel__text--afterword">
+<p id="La1">後書きの文章です。</p>
+</div>
+</div><!-- /.p-novel__body -->
+</article><!-- /.p-novel -->
+</div>
+</body>
+</html>
