@@ -18,12 +18,22 @@ function updateButton(): HTMLButtonElement {
   return document.querySelector<HTMLButtonElement>("#update_btn")!
 }
 
-/** 入力欄に値を入れて更新ボタンを押す */
-function submit(values: Partial<Record<VoiceOptionName, string>>) {
+function form(): HTMLFormElement {
+  return document.querySelector<HTMLFormElement>("#settings")!
+}
+
+/** 溜まっている Promise の処理を進める */
+function flush() {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/** 入力欄に値を入れて更新ボタンを押し、保存が終わるまで待つ */
+async function submit(values: Partial<Record<VoiceOptionName, string>>) {
   for (const [name, value] of Object.entries(values)) {
     input(name as VoiceOptionName).value = value
   }
   updateButton().click()
+  await flush()
 }
 
 beforeEach(() => {
@@ -59,9 +69,7 @@ describe("popup.html", () => {
   )
 
   it("範囲外や step に合わない値でも送信を止めないよう、ブラウザの検証を使わない", () => {
-    expect(
-      document.querySelector<HTMLFormElement>("#settings")!.noValidate,
-    ).toBe(true)
+    expect(form().noValidate).toBe(true)
   })
 })
 
@@ -123,13 +131,42 @@ describe("init", () => {
     expect(updateButton().disabled).toBe(false)
   })
 
+  it("読み込みが終わる前に送信されても保存しない", async () => {
+    const storage = stubChromeStorage({ VOLUME: 0.5, RATE: 2, PITCH: 0 })
+
+    const initializing = init(document)
+    // 入力欄はまだ空欄。ここで保存すると、保存済みの設定を既定値で上書きしてしまう
+    form().requestSubmit()
+    await initializing
+
+    expect(storage.set).not.toHaveBeenCalled()
+    expect(storage.items).toEqual({ VOLUME: 0.5, RATE: 2, PITCH: 0 })
+    expect(input("volume").value).toBe("0.5")
+  })
+
+  it("読み込みに失敗したときは警告を出し、更新ボタンは押せないままにする", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const storage = stubChromeStorage()
+    storage.get.mockRejectedValueOnce(new Error("読めない"))
+
+    await expect(init(document)).resolves.toBeUndefined()
+
+    expect(warn).toHaveBeenCalledWith(
+      "[NaReader] 読み上げ設定を読み込めませんでした",
+      expect.any(Error),
+    )
+    expect(updateButton().disabled).toBe(true)
+    form().requestSubmit()
+    expect(storage.set).not.toHaveBeenCalled()
+  })
+
   it("更新ボタンで入力した設定を保存する", async () => {
     const storage = stubChromeStorage()
     const log = vi.spyOn(console, "log")
     await init(document)
 
     // step（0.1）に合わない 1.25 もそのまま保存する
-    submit({ volume: "0.3", rate: "1.25", pitch: "0" })
+    await submit({ volume: "0.3", rate: "1.25", pitch: "0" })
 
     expect(storage.set).toHaveBeenCalledTimes(1)
     expect(storage.set).toHaveBeenCalledWith({
@@ -145,16 +182,65 @@ describe("init", () => {
     await init(document)
 
     input("volume").value = "0"
-    document.querySelector<HTMLFormElement>("#settings")!.requestSubmit()
+    form().requestSubmit()
 
     expect(storage.set).toHaveBeenCalledWith({ VOLUME: 0, RATE: 1, PITCH: 1 })
+  })
+
+  it("保存の間は更新ボタンを押せず、その間に送信されても保存しない", async () => {
+    const storage = stubChromeStorage()
+    await init(document)
+    let finishSaving: () => void = () => {}
+    storage.set.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSaving = resolve
+        }),
+    )
+
+    input("volume").value = "0.3"
+    updateButton().click()
+    expect(updateButton().disabled).toBe(true)
+
+    input("volume").value = "0.8"
+    form().requestSubmit()
+    expect(storage.set).toHaveBeenCalledTimes(1)
+
+    finishSaving()
+    await flush()
+    expect(updateButton().disabled).toBe(false)
+  })
+
+  it("保存に失敗したときは警告を出し、空欄は保存できていた値に戻す", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const storage = stubChromeStorage({ VOLUME: 0.5 })
+    await init(document)
+
+    storage.set.mockRejectedValueOnce(new Error("書けない"))
+    await submit({ volume: "0.2" })
+
+    expect(warn).toHaveBeenCalledWith(
+      "[NaReader] 読み上げ設定を保存できませんでした",
+      expect.any(Error),
+    )
+    // もう一度押せば保存し直せるよう、入力欄はそのままにしてボタンを戻す
+    expect(input("volume").value).toBe("0.2")
+    expect(updateButton().disabled).toBe(false)
+
+    await submit({ volume: "" })
+
+    expect(storage.set).toHaveBeenLastCalledWith({
+      VOLUME: 0.5,
+      RATE: 1,
+      PITCH: 1,
+    })
   })
 
   it("範囲外の値は範囲内に丸めて保存し、表示も丸めた値にする", async () => {
     const storage = stubChromeStorage()
     await init(document)
 
-    submit({ volume: "5", rate: "0", pitch: "-1" })
+    await submit({ volume: "5", rate: "0", pitch: "-1" })
 
     expect(storage.set).toHaveBeenLastCalledWith({
       VOLUME: 1,
@@ -165,7 +251,7 @@ describe("init", () => {
     expect(input("rate").value).toBe("0.1")
     expect(input("pitch").value).toBe("0")
 
-    submit({ volume: "-0.5", rate: "20", pitch: "3" })
+    await submit({ volume: "-0.5", rate: "20", pitch: "3" })
 
     expect(storage.set).toHaveBeenLastCalledWith({
       VOLUME: 0,
@@ -181,7 +267,7 @@ describe("init", () => {
     // type="number" の入力欄は数値として読めない入力を空文字にする
     input("rate").value = "abc"
     expect(input("rate").value).toBe("")
-    submit({ volume: "", pitch: "" })
+    await submit({ volume: "", pitch: "" })
 
     expect(storage.set).toHaveBeenLastCalledWith({
       VOLUME: 0.5,
@@ -197,8 +283,8 @@ describe("init", () => {
     const storage = stubChromeStorage()
     await init(document)
 
-    submit({ volume: "0.2" })
-    submit({ volume: "" })
+    await submit({ volume: "0.2" })
+    await submit({ volume: "" })
 
     expect(storage.set).toHaveBeenLastCalledWith({
       VOLUME: 0.2,
@@ -212,7 +298,7 @@ describe("init", () => {
     const storage = stubChromeStorage({ VOLUME: 7, RATE: 2 })
     await init(document)
 
-    submit({})
+    await submit({})
 
     expect(storage.items).toEqual({ VOLUME: 0.7, RATE: 2, PITCH: 1 })
   })

@@ -1,5 +1,4 @@
 import {
-  DEFAULT_VOICE_OPTIONS,
   VOICE_OPTION_NAMES,
   VOICE_OPTION_RANGES,
   type VoiceOptionName,
@@ -66,9 +65,13 @@ function readOptions(inputs: Inputs, fallback: VoiceOptions): VoiceOptions {
  * ポップアップの設定フォームを初期化する
  *
  * 保存されている設定を読み込んで表示し、更新ボタン（または Enter）で入力した設定を保存する。
- * 更新ボタンは、読み込みが終わるまで押せない（読み込み前の空欄で保存し直さないため）。
  *
- * @returns 読み込みと表示が終わったら resolve する
+ * - 読み込みの間と保存の間は更新ボタンを押せない。その間に（requestSubmit などで）送信されても何もしない。
+ *   読み込み前の空欄の状態で保存し直したり、保存が重なったりしないため
+ * - 読み込みに失敗したときは警告を出し、更新ボタンは押せないままにする（保存済みの値がわからないため）
+ * - 保存に失敗したときは警告を出す。入力欄はそのままにするので、もう一度更新ボタンを押せば保存し直せる
+ *
+ * @returns 読み込みと表示が終わったら（読み込みに失敗したときも）resolve する。reject はしない
  */
 export async function init(doc: Document): Promise<void> {
   const form = doc.querySelector<HTMLFormElement>("#settings")
@@ -76,19 +79,39 @@ export async function init(doc: Document): Promise<void> {
   const inputs = findInputs(doc)
   if (!form || !updateButton || !inputs) return
 
-  let saved: VoiceOptions = { ...DEFAULT_VOICE_OPTIONS }
+  /** storage に保存されている設定。読み込みが終わるまでは null */
+  let saved: VoiceOptions | null = null
+
+  const store = async (fallback: VoiceOptions) => {
+    const options = readOptions(inputs, fallback)
+    // 丸めた値・戻した値を表示して、実際に保存する値がわかるようにする
+    showOptions(inputs, options)
+
+    updateButton.disabled = true
+    try {
+      await saveVoiceOptions(options)
+      // 保存できたときだけ更新する（空欄を戻す先が、実際に保存されている値になるように）
+      saved = options
+    } catch (error) {
+      console.warn("[NaReader] 読み上げ設定を保存できませんでした", error)
+    } finally {
+      updateButton.disabled = false
+    }
+  }
 
   form.addEventListener("submit", (e) => {
     e.preventDefault()
-
-    const options = readOptions(inputs, saved)
-    // 丸めた値・戻した値を表示して、実際に保存する値がわかるようにする
-    showOptions(inputs, options)
-    saved = options
-    void saveVoiceOptions(options)
+    // 読み込み中・保存中は何もしない
+    if (saved === null || updateButton.disabled) return
+    void store(saved)
   })
 
-  saved = await loadVoiceOptions()
+  try {
+    saved = await loadVoiceOptions()
+  } catch (error) {
+    console.warn("[NaReader] 読み上げ設定を読み込めませんでした", error)
+    return
+  }
   showOptions(inputs, saved)
   updateButton.disabled = false
 }

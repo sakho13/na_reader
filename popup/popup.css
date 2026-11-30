@@ -81,7 +81,7 @@ body {
   border: 2px solid #4285f4;
 }
 
-/* 保存済みの設定を読み込むまでは押せない */
+/* 保存済みの設定を読み込むまでと、保存している間は押せない */
 #update_btn:disabled {
   cursor: default;
   opacity: 0.6;
