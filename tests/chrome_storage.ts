@@ -79,5 +79,20 @@ export function stubChromeStorage(initial: Items = {}) {
     },
     /** local 以外（sync など）の変更を通知する */
     notify,
+    /**
+     * これ以降の get の応答を止めて、テストから好きな順番・値で返せるようにする
+     *
+     * @returns get が呼ばれた順に、その応答を返す関数を並べた配列
+     */
+    holdGets() {
+      const responses: ((items: Items) => void)[] = []
+      get.mockImplementation(
+        () =>
+          new Promise<Items>((resolve) => {
+            responses.push(resolve)
+          }),
+      )
+      return responses
+    },
   }
 }

@@ -23,3 +23,10 @@ export function loadFixture(name: string): Document {
 export function parseHtml(html: string): Document {
   return new DOMParser().parseFromString(html, "text/html")
 }
+
+/**
+ * 溜まっている Promise の処理（chrome.storage の偽物の応答など）を進める
+ */
+export function flushPromises(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}

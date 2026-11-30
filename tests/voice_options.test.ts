@@ -9,6 +9,7 @@ import {
   watchVoiceOptions,
 } from "../base/voice_options"
 import { stubChromeStorage } from "./chrome_storage"
+import { flushPromises } from "./helpers"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -142,27 +143,6 @@ describe("loadVoiceOptions", () => {
   })
 })
 
-/** 溜まっている Promise の処理を進める */
-function flush() {
-  return new Promise((resolve) => setTimeout(resolve, 0))
-}
-
-/**
- * get の応答を止めて、テストから好きな順番・値で返せるようにする
- *
- * @returns get が呼ばれた順に、その応答を返す関数を並べた配列
- */
-function holdGets(storage: ReturnType<typeof stubChromeStorage>) {
-  const responses: ((items: { [key: string]: unknown }) => void)[] = []
-  storage.get.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        responses.push(resolve)
-      }),
-  )
-  return responses
-}
-
 describe("watchVoiceOptions", () => {
   it("保存されている設定を読み込んで listener に渡してから、ready を resolve する", async () => {
     stubChromeStorage({ VOLUME: 0, RATE: 2, PITCH: 0 })
@@ -179,7 +159,7 @@ describe("watchVoiceOptions", () => {
     await watchVoiceOptions(listener).ready
 
     await chrome.storage.local.set({ PITCH: 0 })
-    await flush()
+    await flushPromises()
 
     expect(listener).toHaveBeenCalledTimes(2)
     expect(listener).toHaveBeenLastCalledWith({
@@ -195,7 +175,7 @@ describe("watchVoiceOptions", () => {
     await watchVoiceOptions(listener).ready
 
     await chrome.storage.local.remove("RATE")
-    await flush()
+    await flushPromises()
 
     expect(listener).toHaveBeenLastCalledWith({
       volume: 0.5,
@@ -210,7 +190,7 @@ describe("watchVoiceOptions", () => {
     await watchVoiceOptions(listener).ready
 
     await chrome.storage.local.set({ VOLUME: 3 })
-    await flush()
+    await flushPromises()
 
     expect(listener).toHaveBeenLastCalledWith({
       volume: 0.3,
@@ -225,7 +205,7 @@ describe("watchVoiceOptions", () => {
     await watchVoiceOptions(listener).ready
 
     storage.notify({ VOLUME: { newValue: 0.5 } }, "sync")
-    await flush()
+    await flushPromises()
 
     // 初回の読み込みだけ
     expect(storage.get).toHaveBeenCalledTimes(1)
@@ -238,7 +218,7 @@ describe("watchVoiceOptions", () => {
     await watchVoiceOptions(listener).ready
 
     await chrome.storage.local.set({ OTHER: 1 })
-    await flush()
+    await flushPromises()
 
     expect(storage.get).toHaveBeenCalledTimes(1)
     expect(listener).toHaveBeenCalledTimes(1)
@@ -256,7 +236,7 @@ describe("watchVoiceOptions", () => {
 
   it("初回の読み込みの途中に保存された変更を取りこぼさない", async () => {
     const storage = stubChromeStorage({ VOLUME: 0.5 })
-    const responses = holdGets(storage)
+    const responses = storage.holdGets()
     const listener = vi.fn()
     let ready = false
     void watchVoiceOptions(listener).ready.then(() => {
@@ -269,34 +249,34 @@ describe("watchVoiceOptions", () => {
 
     // 初回の読み込みは変更前の値を返す。後に読み直しを始めているので捨てる
     responses[0]({ VOLUME: 0.5 })
-    await flush()
+    await flushPromises()
     expect(listener).not.toHaveBeenCalled()
     expect(ready).toBe(false)
 
     responses[1]({ VOLUME: 0.2 })
-    await flush()
+    await flushPromises()
     expect(listener.mock.calls).toEqual([[{ volume: 0.2, rate: 1, pitch: 1 }]])
     expect(ready).toBe(true)
   })
 
   it("初回の読み込みの結果が変更後の読み直しより遅れて届いても、古い値で上書きしない", async () => {
     const storage = stubChromeStorage({ VOLUME: 0.5 })
-    const responses = holdGets(storage)
+    const responses = storage.holdGets()
     const listener = vi.fn()
     watchVoiceOptions(listener)
 
     await chrome.storage.local.set({ VOLUME: 0.2 })
     responses[1]({ VOLUME: 0.2 })
-    await flush()
+    await flushPromises()
     responses[0]({ VOLUME: 0.5 })
-    await flush()
+    await flushPromises()
 
     expect(listener.mock.calls).toEqual([[{ volume: 0.2, rate: 1, pitch: 1 }]])
   })
 
   it("変更後の読み直しの応答順が入れ替わっても、最後の変更の値を残す", async () => {
     const storage = stubChromeStorage({ VOLUME: 0.5 })
-    const responses = holdGets(storage)
+    const responses = storage.holdGets()
     const listener = vi.fn()
     const watcher = watchVoiceOptions(listener)
     responses[0]({ VOLUME: 0.5 })
@@ -305,9 +285,9 @@ describe("watchVoiceOptions", () => {
     await chrome.storage.local.set({ VOLUME: 0.3 })
     await chrome.storage.local.set({ VOLUME: 0.2 })
     responses[2]({ VOLUME: 0.2 })
-    await flush()
+    await flushPromises()
     responses[1]({ VOLUME: 0.3 })
-    await flush()
+    await flushPromises()
 
     expect(listener.mock.calls).toEqual([
       [{ volume: 0.5, rate: 1, pitch: 1 }],
@@ -338,7 +318,7 @@ describe("watchVoiceOptions", () => {
 
     storage.get.mockRejectedValueOnce(new Error("読めない"))
     await chrome.storage.local.set({ VOLUME: 0.5 })
-    await flush()
+    await flushPromises()
 
     expect(warn).toHaveBeenCalledWith(
       "[NaReader] 読み上げ設定を読み込めませんでした",
@@ -355,7 +335,7 @@ describe("watchVoiceOptions", () => {
 
     watcher.unsubscribe()
     await chrome.storage.local.set({ VOLUME: 0.5 })
-    await flush()
+    await flushPromises()
 
     expect(storage.listenerCount).toBe(0)
     expect(listener).toHaveBeenCalledTimes(1)
@@ -363,14 +343,14 @@ describe("watchVoiceOptions", () => {
 
   it("読み込みの途中で解除したときは、listener を呼ばずに ready を resolve する", async () => {
     const storage = stubChromeStorage({ VOLUME: 0.5 })
-    const responses = holdGets(storage)
+    const responses = storage.holdGets()
     const listener = vi.fn()
     const watcher = watchVoiceOptions(listener)
 
     watcher.unsubscribe()
     await watcher.ready
     responses[0]({ VOLUME: 0.5 })
-    await flush()
+    await flushPromises()
 
     expect(listener).not.toHaveBeenCalled()
   })

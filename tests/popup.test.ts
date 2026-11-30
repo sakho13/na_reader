@@ -6,7 +6,7 @@ import {
 } from "../base/voice_options"
 import { init } from "../popup/settings_form"
 import { stubChromeStorage } from "./chrome_storage"
-import { parseHtml } from "./helpers"
+import { flushPromises, parseHtml } from "./helpers"
 
 const POPUP_HTML = readFileSync("popup/popup.html", "utf8")
 
@@ -22,18 +22,13 @@ function form(): HTMLFormElement {
   return document.querySelector<HTMLFormElement>("#settings")!
 }
 
-/** 溜まっている Promise の処理を進める */
-function flush() {
-  return new Promise((resolve) => setTimeout(resolve, 0))
-}
-
 /** 入力欄に値を入れて更新ボタンを押し、保存が終わるまで待つ */
 async function submit(values: Partial<Record<VoiceOptionName, string>>) {
   for (const [name, value] of Object.entries(values)) {
     input(name as VoiceOptionName).value = value
   }
   updateButton().click()
-  await flush()
+  await flushPromises()
 }
 
 beforeEach(() => {
@@ -207,7 +202,7 @@ describe("init", () => {
     expect(storage.set).toHaveBeenCalledTimes(1)
 
     finishSaving()
-    await flush()
+    await flushPromises()
     expect(updateButton().disabled).toBe(false)
   })
 
