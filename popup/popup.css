@@ -29,7 +29,8 @@ body {
 }
 
 .form_group input {
-  width: 40px;
+  /* type="number" の増減ボタンの分だけ広げる */
+  width: 56px;
   margin-bottom: 0;
 }
 
@@ -78,4 +79,10 @@ body {
     0 8px 12px 6px rgb(60 64 67 / 15%);
   outline: none;
   border: 2px solid #4285f4;
+}
+
+/* 保存済みの設定を読み込むまでは押せない */
+#update_btn:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
