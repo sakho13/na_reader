@@ -96,28 +96,80 @@ export function parseVoiceOptions(raw: {
 }
 
 /**
- * chrome.storage.local から設定を読み込む
+ * chrome.storage.local から設定を1回だけ読み込む
  *
- * storage を読めなかったときは reject する
+ * storage を読めなかったときは reject する。
+ * 読み込んだ後の変更も受け取りたいときは、取りこぼしや古い値での上書きが起きないよう watchVoiceOptions() を使う。
  */
 export async function loadVoiceOptions(): Promise<VoiceOptions> {
   const raw = await chrome.storage.local.get(STORAGE_KEY_LIST)
   return parseVoiceOptions(raw)
 }
 
+export type VoiceOptionsWatcher = {
+  /**
+   * 最初の設定を `listener` に渡し終えたら resolve する。reject はしない
+   *
+   * 最初の設定を渡す前に読み込みに失敗したとき・解除したときも（`listener` を呼ばずに）resolve する。
+   * 再生を始める前に await すれば、最初の行から保存済みの設定で読み上げられる。
+   */
+  ready: Promise<void>
+  /** 購読を解除する。解除した後は、読み込みの途中だった分も含めて `listener` を呼ばない */
+  unsubscribe: () => void
+}
+
 /**
- * 設定の変更を購読する
+ * 設定を読み込み、その後の変更も受け取る
  *
- * chrome.storage.local の VOLUME / RATE / PITCH のどれかが変わる（削除も含む）たびに、
- * storage を読み直して変更後の設定（すべての項目）を `listener` に渡す。
- * 一部のキーだけが変わった場合や削除された場合も、ほかの項目を含めた設定を渡せるよう読み直している。
+ * 初回の読み込みの結果も、変更後に読み直した結果も、同じ `listener` に渡す。
+ * 呼び出し側は loadVoiceOptions() などで読んだ結果を自分で代入しないこと
+ * （`listener` で受けた新しい値を古い値で上書きしてしまうため）。
  *
- * @returns 購読を解除する関数。解除した後は、読み直しの途中だった分も含めて `listener` を呼ばない
+ * - onChanged を登録してから初回の読み込みを行うので、読み込みの途中に保存された変更も取りこぼさない
+ * - chrome.storage.local の VOLUME / RATE / PITCH のどれかが変わる（削除を含む）たびに storage を読み直し、
+ *   すべての項目をそろえた設定を渡す（一部のキーだけが変わった・削除された場合も、ほかの項目を含めて渡すため）
+ * - 読み込みには連番を振り、最後に始めた読み込みの結果だけを渡す。それより前の読み込みの結果は、
+ *   後から届いても捨てる（古い値で上書きしない）
+ * - 最後に始めた読み込みが失敗したときは console.warn を出し、`listener` は呼ばない
+ *   （呼び出し側は直前の値、まだ受けていなければ既定値を使い続ける）
+ *
+ * @example
+ * const watcher = watchVoiceOptions((options) => {
+ *   this.options = options
+ * })
+ * await watcher.ready // 最初の設定が届くまで待ってから再生する
  */
-export function subscribeVoiceOptions(
+export function watchVoiceOptions(
   listener: (options: VoiceOptions) => void,
-): () => void {
-  let subscribed = true
+): VoiceOptionsWatcher {
+  let watching = true
+  /** 最後に始めた読み込みの番号 */
+  let latest = 0
+  let resolveReady: () => void = () => {}
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve
+  })
+
+  const read = () => {
+    const id = ++latest
+    const isLatest = () => watching && id === latest
+
+    loadVoiceOptions().then(
+      (options) => {
+        if (!isLatest()) return
+        try {
+          listener(options)
+        } finally {
+          resolveReady()
+        }
+      },
+      (error: unknown) => {
+        if (!isLatest()) return
+        console.warn("[NaReader] 読み上げ設定を読み込めませんでした", error)
+        resolveReady()
+      },
+    )
+  }
 
   const onChanged = (
     changes: { [key: string]: chrome.storage.StorageChange },
@@ -125,21 +177,19 @@ export function subscribeVoiceOptions(
   ) => {
     if (areaName !== "local") return
     if (!STORAGE_KEY_LIST.some((key) => key in changes)) return
-
-    loadVoiceOptions().then(
-      (options) => {
-        if (subscribed) listener(options)
-      },
-      (error: unknown) => {
-        console.warn("[NaReader] 読み上げ設定を読み込めませんでした", error)
-      },
-    )
+    read()
   }
 
   chrome.storage.onChanged.addListener(onChanged)
-  return () => {
-    subscribed = false
-    chrome.storage.onChanged.removeListener(onChanged)
+  read()
+
+  return {
+    ready,
+    unsubscribe: () => {
+      watching = false
+      chrome.storage.onChanged.removeListener(onChanged)
+      resolveReady()
+    },
   }
 }
 

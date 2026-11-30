@@ -6,7 +6,7 @@ import {
   parseVoiceOption,
   parseVoiceOptions,
   saveVoiceOptions,
-  subscribeVoiceOptions,
+  watchVoiceOptions,
 } from "../base/voice_options"
 import { stubChromeStorage } from "./chrome_storage"
 
@@ -142,111 +142,236 @@ describe("loadVoiceOptions", () => {
   })
 })
 
-describe("subscribeVoiceOptions", () => {
-  it("一部の項目が変わったときも、ほかの項目を含めた変更後の設定を渡す", async () => {
-    const storage = stubChromeStorage({ VOLUME: 0.5, RATE: 2, PITCH: 1.5 })
+/** 溜まっている Promise の処理を進める */
+function flush() {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/**
+ * get の応答を止めて、テストから好きな順番・値で返せるようにする
+ *
+ * @returns get が呼ばれた順に、その応答を返す関数を並べた配列
+ */
+function holdGets(storage: ReturnType<typeof stubChromeStorage>) {
+  const responses: ((items: { [key: string]: unknown }) => void)[] = []
+  storage.get.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        responses.push(resolve)
+      }),
+  )
+  return responses
+}
+
+describe("watchVoiceOptions", () => {
+  it("保存されている設定を読み込んで listener に渡してから、ready を resolve する", async () => {
+    stubChromeStorage({ VOLUME: 0, RATE: 2, PITCH: 0 })
     const listener = vi.fn()
-    subscribeVoiceOptions(listener)
+
+    await watchVoiceOptions(listener).ready
+
+    expect(listener.mock.calls).toEqual([[{ volume: 0, rate: 2, pitch: 0 }]])
+  })
+
+  it("一部の項目が変わったときも、ほかの項目を含めた変更後の設定を渡す", async () => {
+    stubChromeStorage({ VOLUME: 0.5, RATE: 2, PITCH: 1.5 })
+    const listener = vi.fn()
+    await watchVoiceOptions(listener).ready
 
     await chrome.storage.local.set({ PITCH: 0 })
+    await flush()
 
-    await vi.waitFor(() =>
-      expect(listener).toHaveBeenCalledWith({ volume: 0.5, rate: 2, pitch: 0 }),
-    )
-    expect(listener).toHaveBeenCalledTimes(1)
-    expect(storage.onChanged.addListener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledTimes(2)
+    expect(listener).toHaveBeenLastCalledWith({
+      volume: 0.5,
+      rate: 2,
+      pitch: 0,
+    })
   })
 
   it("キーが削除されたときは、その項目を既定値に戻した設定を渡す", async () => {
     stubChromeStorage({ VOLUME: 0.5, RATE: 2, PITCH: 0 })
     const listener = vi.fn()
-    subscribeVoiceOptions(listener)
+    await watchVoiceOptions(listener).ready
 
     await chrome.storage.local.remove("RATE")
+    await flush()
 
-    await vi.waitFor(() =>
-      expect(listener).toHaveBeenCalledWith({ volume: 0.5, rate: 1, pitch: 0 }),
-    )
+    expect(listener).toHaveBeenLastCalledWith({
+      volume: 0.5,
+      rate: 1,
+      pitch: 0,
+    })
   })
 
   it("旧ポップアップの範囲の音量に変わったときも 0〜1 に読み替えて渡す", async () => {
     stubChromeStorage()
     const listener = vi.fn()
-    subscribeVoiceOptions(listener)
+    await watchVoiceOptions(listener).ready
 
     await chrome.storage.local.set({ VOLUME: 3 })
+    await flush()
 
-    await vi.waitFor(() =>
-      expect(listener).toHaveBeenCalledWith({ volume: 0.3, rate: 1, pitch: 1 }),
-    )
+    expect(listener).toHaveBeenLastCalledWith({
+      volume: 0.3,
+      rate: 1,
+      pitch: 1,
+    })
   })
 
   it("local 以外の storage の変更には反応しない", async () => {
     const storage = stubChromeStorage()
     const listener = vi.fn()
-    subscribeVoiceOptions(listener)
+    await watchVoiceOptions(listener).ready
 
     storage.notify({ VOLUME: { newValue: 0.5 } }, "sync")
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await flush()
 
-    expect(storage.get).not.toHaveBeenCalled()
-    expect(listener).not.toHaveBeenCalled()
+    // 初回の読み込みだけ
+    expect(storage.get).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledTimes(1)
   })
 
   it("設定以外のキーの変更には反応しない", async () => {
     const storage = stubChromeStorage()
     const listener = vi.fn()
-    subscribeVoiceOptions(listener)
+    await watchVoiceOptions(listener).ready
 
     await chrome.storage.local.set({ OTHER: 1 })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await flush()
 
-    expect(storage.get).not.toHaveBeenCalled()
+    expect(storage.get).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it("onChanged を登録してから初回の読み込みを始める", () => {
+    const storage = stubChromeStorage()
+
+    watchVoiceOptions(vi.fn())
+
+    expect(
+      storage.onChanged.addListener.mock.invocationCallOrder[0],
+    ).toBeLessThan(storage.get.mock.invocationCallOrder[0])
+  })
+
+  it("初回の読み込みの途中に保存された変更を取りこぼさない", async () => {
+    const storage = stubChromeStorage({ VOLUME: 0.5 })
+    const responses = holdGets(storage)
+    const listener = vi.fn()
+    let ready = false
+    void watchVoiceOptions(listener).ready.then(() => {
+      ready = true
+    })
+
+    await chrome.storage.local.set({ VOLUME: 0.2 })
+    // 初回の読み込みと、変更を受けての読み直し
+    expect(responses).toHaveLength(2)
+
+    // 初回の読み込みは変更前の値を返す。後に読み直しを始めているので捨てる
+    responses[0]({ VOLUME: 0.5 })
+    await flush()
     expect(listener).not.toHaveBeenCalled()
+    expect(ready).toBe(false)
+
+    responses[1]({ VOLUME: 0.2 })
+    await flush()
+    expect(listener.mock.calls).toEqual([[{ volume: 0.2, rate: 1, pitch: 1 }]])
+    expect(ready).toBe(true)
+  })
+
+  it("初回の読み込みの結果が変更後の読み直しより遅れて届いても、古い値で上書きしない", async () => {
+    const storage = stubChromeStorage({ VOLUME: 0.5 })
+    const responses = holdGets(storage)
+    const listener = vi.fn()
+    watchVoiceOptions(listener)
+
+    await chrome.storage.local.set({ VOLUME: 0.2 })
+    responses[1]({ VOLUME: 0.2 })
+    await flush()
+    responses[0]({ VOLUME: 0.5 })
+    await flush()
+
+    expect(listener.mock.calls).toEqual([[{ volume: 0.2, rate: 1, pitch: 1 }]])
+  })
+
+  it("変更後の読み直しの応答順が入れ替わっても、最後の変更の値を残す", async () => {
+    const storage = stubChromeStorage({ VOLUME: 0.5 })
+    const responses = holdGets(storage)
+    const listener = vi.fn()
+    const watcher = watchVoiceOptions(listener)
+    responses[0]({ VOLUME: 0.5 })
+    await watcher.ready
+
+    await chrome.storage.local.set({ VOLUME: 0.3 })
+    await chrome.storage.local.set({ VOLUME: 0.2 })
+    responses[2]({ VOLUME: 0.2 })
+    await flush()
+    responses[1]({ VOLUME: 0.3 })
+    await flush()
+
+    expect(listener.mock.calls).toEqual([
+      [{ volume: 0.5, rate: 1, pitch: 1 }],
+      [{ volume: 0.2, rate: 1, pitch: 1 }],
+    ])
+  })
+
+  it("初回の読み込みに失敗したときは警告を出し、listener を呼ばずに ready を resolve する", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const storage = stubChromeStorage()
+    storage.get.mockRejectedValueOnce(new Error("読めない"))
+    const listener = vi.fn()
+
+    await watchVoiceOptions(listener).ready
+
+    expect(warn).toHaveBeenCalledWith(
+      "[NaReader] 読み上げ設定を読み込めませんでした",
+      expect.any(Error),
+    )
+    expect(listener).not.toHaveBeenCalled()
+  })
+
+  it("読み直しに失敗したときは警告を出し、listener は呼ばない", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const storage = stubChromeStorage()
+    const listener = vi.fn()
+    await watchVoiceOptions(listener).ready
+
+    storage.get.mockRejectedValueOnce(new Error("読めない"))
+    await chrome.storage.local.set({ VOLUME: 0.5 })
+    await flush()
+
+    expect(warn).toHaveBeenCalledWith(
+      "[NaReader] 読み上げ設定を読み込めませんでした",
+      expect.any(Error),
+    )
+    expect(listener).toHaveBeenCalledTimes(1)
   })
 
   it("解除するとリスナーを外し、以降の変更を渡さない", async () => {
     const storage = stubChromeStorage()
     const listener = vi.fn()
-    const unsubscribe = subscribeVoiceOptions(listener)
+    const watcher = watchVoiceOptions(listener)
+    await watcher.ready
 
-    unsubscribe()
+    watcher.unsubscribe()
     await chrome.storage.local.set({ VOLUME: 0.5 })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await flush()
 
     expect(storage.listenerCount).toBe(0)
-    expect(listener).not.toHaveBeenCalled()
+    expect(listener).toHaveBeenCalledTimes(1)
   })
 
-  it("読み直しの途中で解除したときは、読み直した設定を渡さない", async () => {
-    stubChromeStorage()
+  it("読み込みの途中で解除したときは、listener を呼ばずに ready を resolve する", async () => {
+    const storage = stubChromeStorage({ VOLUME: 0.5 })
+    const responses = holdGets(storage)
     const listener = vi.fn()
-    const unsubscribe = subscribeVoiceOptions(listener)
+    const watcher = watchVoiceOptions(listener)
 
-    // set の中で onChanged が呼ばれ、読み直しが始まる。終わる前に解除する
-    const setting = chrome.storage.local.set({ VOLUME: 0.5 })
-    unsubscribe()
-    await setting
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    watcher.unsubscribe()
+    await watcher.ready
+    responses[0]({ VOLUME: 0.5 })
+    await flush()
 
-    expect(listener).not.toHaveBeenCalled()
-  })
-
-  it("読み直しに失敗したときは警告を出し、リスナーは呼ばない", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    const storage = stubChromeStorage()
-    const listener = vi.fn()
-    subscribeVoiceOptions(listener)
-
-    storage.get.mockRejectedValueOnce(new Error("読めない"))
-    await chrome.storage.local.set({ VOLUME: 0.5 })
-
-    await vi.waitFor(() =>
-      expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining("読み上げ設定を読み込めませんでした"),
-        expect.any(Error),
-      ),
-    )
     expect(listener).not.toHaveBeenCalled()
   })
 })
