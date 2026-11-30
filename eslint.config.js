@@ -57,6 +57,8 @@ export default defineConfig([
           varsIgnorePattern: "^_",
           args: "after-used",
           argsIgnorePattern: "^_",
+          // ESLint 9 以降は catch の引数も既定で検査されるため、使わないものは _e のように書く
+          caughtErrorsIgnorePattern: "^_",
         },
       ],
     },
@@ -74,6 +76,23 @@ export default defineConfig([
         ...globals.webextensions,
       },
     },
+    rules: {
+      // tsconfig.json は @types/node を全体に読み込むため、Node のグローバル変数を使っても tsc では検出できない
+      "no-restricted-globals": [
+        "error",
+        ...[
+          "process",
+          "Buffer",
+          "__dirname",
+          "__filename",
+          "require",
+          "global",
+        ].map((name) => ({
+          name,
+          message: `${name} は Node のグローバル変数のため、ブラウザで動くコード（content_scripts, popup, base）では使えません。`,
+        })),
+      ],
+    },
   },
   {
     // Node で動くスクリプトと設定ファイル
@@ -83,12 +102,14 @@ export default defineConfig([
     },
   },
   {
-    // テストは jsdom 上で動き、fixture の読み込みに Node の API も使う
+    // テストは jsdom 上で動き、fixture の読み込みに Node の API も使う。
+    // chrome.* のフェイクも書くため webextensions も入れる
     files: ["tests/**"],
     languageOptions: {
       globals: {
         ...globals.browser,
         ...globals.node,
+        ...globals.webextensions,
       },
     },
   },

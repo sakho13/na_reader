@@ -7,7 +7,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 0",
     "prebuild": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "esbuild content_scripts/content_script.ts popup/popup.ts --bundle --format=iife --target=chrome120 --outbase=. --outdir=dist --sourcemap",
     "build:release": "npm run prebuild && esbuild content_scripts/content_script.ts popup/popup.ts --bundle --format=iife --target=chrome120 --outbase=. --outdir=dist --minify",
