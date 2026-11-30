@@ -1,4 +1,5 @@
 import type { NovelInfo } from "./novel_info"
+import type { QueueItem } from "./queue"
 
 type VoiceOption = {
   rate: number
@@ -19,8 +20,8 @@ export class Speaker {
     volume: 1,
   }
 
-  constructor(lines: string[], novelInfo: NovelInfo) {
-    this.queue = [...lines]
+  constructor(items: QueueItem[], novelInfo: NovelInfo) {
+    this.queue = items.map((item) => item.text)
     this.fetchOptions()
     this.novelInfo = novelInfo
   }
