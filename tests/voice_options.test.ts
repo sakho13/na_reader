@@ -310,6 +310,45 @@ describe("watchVoiceOptions", () => {
     expect(listener).not.toHaveBeenCalled()
   })
 
+  it("chrome.* が使えなくなったページでも例外を出さず、警告を出して ready を resolve する", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const storage = stubChromeStorage()
+    // 拡張機能を再読み込みした後の古いページでは、chrome.* の呼び出しが同期で例外を出す
+    const invalidated = () => {
+      throw new Error("Extension context invalidated.")
+    }
+    storage.onChanged.addListener.mockImplementation(invalidated)
+    storage.onChanged.removeListener.mockImplementation(invalidated)
+    storage.get.mockImplementation(invalidated)
+    const listener = vi.fn()
+
+    const watcher = watchVoiceOptions(listener)
+    await watcher.ready
+    watcher.unsubscribe()
+
+    expect(warn).toHaveBeenCalledWith(
+      "[NaReader] 読み上げ設定の変更を受け取れません",
+      expect.any(Error),
+    )
+    expect(warn).toHaveBeenCalledWith(
+      "[NaReader] 読み上げ設定を読み込めませんでした",
+      expect.any(Error),
+    )
+    expect(listener).not.toHaveBeenCalled()
+  })
+
+  it("chrome.storage が無くても例外を出さず、ready を resolve する", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.stubGlobal("chrome", {})
+    const listener = vi.fn()
+
+    const watcher = watchVoiceOptions(listener)
+    await watcher.ready
+    watcher.unsubscribe()
+
+    expect(listener).not.toHaveBeenCalled()
+  })
+
   it("読み直しに失敗したときは警告を出し、listener は呼ばない", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const storage = stubChromeStorage()

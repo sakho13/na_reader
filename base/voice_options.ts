@@ -132,6 +132,8 @@ export type VoiceOptionsWatcher = {
  *   後から届いても捨てる（古い値で上書きしない）
  * - 最後に始めた読み込みが失敗したときは console.warn を出し、`listener` は呼ばない
  *   （呼び出し側は直前の値、まだ受けていなければ既定値を使い続ける）
+ * - 拡張機能の再読み込みで chrome.* が使えなくなったページなどでも、例外は外に出さない
+ *   （購読できなければ警告を出し、初回の読み込みも失敗として扱う）
  *
  * @example
  * const watcher = watchVoiceOptions((options) => {
@@ -180,14 +182,23 @@ export function watchVoiceOptions(
     read()
   }
 
-  chrome.storage.onChanged.addListener(onChanged)
+  try {
+    chrome.storage.onChanged.addListener(onChanged)
+  } catch (error) {
+    console.warn("[NaReader] 読み上げ設定の変更を受け取れません", error)
+  }
+  // chrome.storage を使えないときは、読み込みの失敗として warn して ready を resolve する
   read()
 
   return {
     ready,
     unsubscribe: () => {
       watching = false
-      chrome.storage.onChanged.removeListener(onChanged)
+      try {
+        chrome.storage.onChanged.removeListener(onChanged)
+      } catch {
+        // chrome.* が使えなくなった後は、変更が届くことも無いので外せなくてよい
+      }
       resolveReady()
     },
   }
