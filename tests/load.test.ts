@@ -112,7 +112,8 @@ describe("再生ボタン", () => {
 
     button.click()
     expect(button.textContent).toBe("Play")
-    expect(synth.cancel).toHaveBeenCalledOnce()
+    // 読み始めと一時停止で 1 回ずつ
+    expect(synth.cancel).toHaveBeenCalledTimes(2)
 
     button.click()
     expect(button.textContent).toBe("Pause")

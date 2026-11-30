@@ -43,7 +43,12 @@ export class Speaker {
     volume: 1,
   }
 
-  /** 最後まで読み終えたときなど、`pause()` 以外で読み上げが止まったときに呼ばれる */
+  /**
+   * 最後まで読み終えたときなど、`pause()` 以外で読み上げが止まったときに呼ばれる
+   *
+   * `play()` の中から同期で呼ばれることがある（読む行が無いときなど）。
+   * onStop の中で `play()` を呼ぶと再帰しうる
+   */
   public onStop: ((reason: StopReason) => void) | null = null
 
   constructor(items: QueueItem[], novelInfo: NovelInfo) {
@@ -74,6 +79,12 @@ export class Speaker {
     if (this.isPlaying) return
     if (this.finished) this.index = 0
     this.isPlaying = true
+    // Chrome の TTS の一時停止状態はブラウザ全体で共有されるため、旧版の
+    // speechSynthesis.pause() などで残っていると新しい utterance が読まれない。
+    // 読み始める前に cancel して一時停止状態と古いキューを消す。
+    // cancel で届く古い utterance の end / error は、先に無効にして無視する
+    this.utterance = null
+    this.speechSynthesizer.cancel()
     this.speak()
   }
 

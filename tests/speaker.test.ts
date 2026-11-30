@@ -113,6 +113,24 @@ describe("Speaker", () => {
 
       expect(synth.spokenTexts).toEqual(["一行目"])
     })
+
+    it("読み始めるときは speak より先に1回だけ cancel し、行送りでは cancel しない", () => {
+      const speaker = createSpeaker("<p>一行目</p><p>二行目</p>")
+
+      speaker.play()
+
+      // 一時停止状態が残っていても読めるよう、先に cancel する
+      expect(synth.cancel).toHaveBeenCalledOnce()
+      expect(synth.speak).toHaveBeenCalledOnce()
+      expect(synth.cancel.mock.invocationCallOrder[0]).toBeLessThan(
+        synth.speak.mock.invocationCallOrder[0],
+      )
+
+      finishCurrentLine()
+
+      expect(synth.spokenTexts).toEqual(["一行目", "二行目"])
+      expect(synth.cancel).toHaveBeenCalledOnce()
+    })
   })
 
   describe("一時停止と再開", () => {
@@ -120,6 +138,7 @@ describe("Speaker", () => {
       const speaker = createSpeaker("<p>一行目</p><p>二行目</p>")
 
       speaker.play()
+      synth.cancel.mockClear()
       speaker.pause()
 
       expect(synth.cancel).toHaveBeenCalledOnce()
