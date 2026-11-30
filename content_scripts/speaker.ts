@@ -10,7 +10,7 @@ import type { QueueItem } from "./queue"
  * `pause()` 以外で読み上げが止まった理由
  *
  * - `finished`: 最後の行まで読み終えた
- * - `error`: 読み上げ中の行でエラーが起きた（位置はその行のまま）
+ * - `error`: 読み上げ中の行でエラーが起きた、または読み始められなかった（位置はその行のまま）
  */
 export type StopReason = "finished" | "error"
 
@@ -53,6 +53,7 @@ export class Speaker {
    * 最後まで読み終えたときなど、`pause()` 以外で読み上げが止まったときに呼ばれる
    *
    * `play()` の中から同期で呼ばれることがある（読む行が無いときなど）。
+   * 設定の読み込みを待っている間に `play()` した場合は、読み込みが終わった後に非同期で呼ばれることもある。
    * onStop の中で `play()` を呼ぶと再帰しうる
    */
   public onStop: ((reason: StopReason) => void) | null = null
@@ -102,15 +103,24 @@ export class Speaker {
 
   /**
    * 現在位置の行から読み始める
+   *
+   * 読み始められなかった（例外が出た）ときは警告を出し、その行で止めて `onStop("error")` を呼ぶ。
+   * `play()` から同期で呼ぶときも、設定の読み込みを待った後に呼ぶときも、例外は外に出さない
+   * （待った後の呼び出しで unhandled rejection にせず、どちらの場合も「再生中」のまま残さないため）
    */
   private start() {
-    // Chrome の TTS の一時停止状態はブラウザ全体で共有されるため、旧版の
-    // speechSynthesis.pause() などで残っていると新しい utterance が読まれない。
-    // 読み始める前に cancel して一時停止状態と古いキューを消す。
-    // cancel で届く古い utterance の end / error は、先に無効にして無視する
-    this.utterance = null
-    this.speechSynthesizer.cancel()
-    this.speak()
+    try {
+      // Chrome の TTS の一時停止状態はブラウザ全体で共有されるため、旧版の
+      // speechSynthesis.pause() などで残っていると新しい utterance が読まれない。
+      // 読み始める前に cancel して一時停止状態と古いキューを消す。
+      // cancel で届く古い utterance の end / error は、先に無効にして無視する
+      this.utterance = null
+      this.speechSynthesizer.cancel()
+      this.speak()
+    } catch (error) {
+      console.warn("[NaReader] 読み上げを始められませんでした", error)
+      this.stop("error")
+    }
   }
 
   /**

@@ -534,5 +534,38 @@ describe("Speaker", () => {
       expect(speaker.currentIndex).toBe(0)
       expect(speaker.playing).toBe(true)
     })
+
+    it("待った後に読み始められなかったときは、警告を出してその行で止まる（すぐ読み始めるときと同じ）", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+      synth.speak.mockImplementation(() => {
+        throw new Error("speak できない")
+      })
+      const responses = storage.holdGets()
+      const speaker = newSpeaker("<p>一行目</p><p>二行目</p>")
+      const onStop = vi.fn()
+      speaker.onStop = onStop
+
+      // 待った後に読み始める経路。例外は unhandled rejection にならない
+      speaker.play()
+      responses[0]({})
+      await flushPromises()
+
+      expect(warn).toHaveBeenCalledWith(
+        "[NaReader] 読み上げを始められませんでした",
+        expect.any(Error),
+      )
+      expect(speaker.playing).toBe(false)
+      expect(speaker.currentIndex).toBe(0)
+      expect(onStop).toHaveBeenCalledWith("error")
+
+      // 読み込みが終わった後、play() の中ですぐ読み始める経路も同じ扱いになる
+      warn.mockClear()
+      onStop.mockClear()
+      expect(() => speaker.play()).not.toThrow()
+      expect(warn).toHaveBeenCalledOnce()
+      expect(speaker.playing).toBe(false)
+      expect(speaker.currentIndex).toBe(0)
+      expect(onStop).toHaveBeenCalledWith("error")
+    })
   })
 })
