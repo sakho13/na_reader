@@ -1,11 +1,10 @@
+import {
+  DEFAULT_VOICE_OPTIONS,
+  type VoiceOptions,
+  watchVoiceOptions,
+} from "../base/voice_options"
 import type { NovelInfo } from "./novel_info"
 import type { QueueItem } from "./queue"
-
-type VoiceOption = {
-  rate: number
-  pitch: number
-  volume: number
-}
 
 /**
  * `pause()` 以外で読み上げが止まった理由
@@ -21,6 +20,9 @@ export type StopReason = "finished" | "error"
  * キューは消費せず、現在位置のインデックスで管理する。
  * 一時停止は `speechSynthesis.cancel()` で止め、再開時は止めた行を頭から読み直す
  * （Chrome は長時間 `speechSynthesis.pause()` すると `resume()` が効かないことがあるため）
+ *
+ * 読み上げの設定（音量・速度・ピッチ）は、作ったときに保存済みの値を読み込み、その後の変更も受け取る。
+ * 設定は行ごとに utterance を作るときに使うので、読み上げ中に変わった設定は次の行から反映する
  */
 export class Speaker {
   private readonly items: QueueItem[]
@@ -37,11 +39,15 @@ export class Speaker {
   private utterance: SpeechSynthesisUtterance | null = null
   private speechSynthesizer: SpeechSynthesis = window.speechSynthesis
   private novelInfo: NovelInfo
-  private options: VoiceOption = {
-    rate: 1,
-    pitch: 1,
-    volume: 1,
-  }
+  /** 読み上げの設定。watchVoiceOptions() から受け取ったものだけを入れる */
+  private options: VoiceOptions = { ...DEFAULT_VOICE_OPTIONS }
+  /**
+   * 保存済みの設定の読み込みが終わったか（失敗した場合も含む）
+   *
+   * 終わるまでは `play()` されても読み始めず、終わったときに読み始める。
+   * 最初の行を既定値で読まないため（#23）
+   */
+  private optionsLoaded = false
 
   /**
    * 最後まで読み終えたときなど、`pause()` 以外で読み上げが止まったときに呼ばれる
@@ -53,8 +59,17 @@ export class Speaker {
 
   constructor(items: QueueItem[], novelInfo: NovelInfo) {
     this.items = [...items]
-    this.fetchOptions()
     this.novelInfo = novelInfo
+
+    // 購読はページが閉じるまで続ける（Speaker はページに 1 つで、作り直さないため解除しない）
+    const watcher = watchVoiceOptions((options) => {
+      this.options = options
+    })
+    void watcher.ready.then(() => {
+      this.optionsLoaded = true
+      // 読み込みを待っている間に play() されていて、pause() されていなければ読み始める
+      if (this.isPlaying && this.utterance === null) this.start()
+    })
   }
 
   /** 読み上げ中かどうか */
@@ -74,11 +89,21 @@ export class Speaker {
 
   /**
    * 現在位置の行から読み上げる。最後まで読み終えていたら先頭から読み直す
+   *
+   * 保存済みの設定の読み込みが終わっていなければ、終わってから読み始める。
+   * その間も `playing` は true で、`pause()` すれば読み始めない
    */
   public play() {
     if (this.isPlaying) return
     if (this.finished) this.index = 0
     this.isPlaying = true
+    if (this.optionsLoaded) this.start()
+  }
+
+  /**
+   * 現在位置の行から読み始める
+   */
+  private start() {
     // Chrome の TTS の一時停止状態はブラウザ全体で共有されるため、旧版の
     // speechSynthesis.pause() などで残っていると新しい utterance が読まれない。
     // 読み始める前に cancel して一時停止状態と古いキューを消す。
@@ -112,7 +137,7 @@ export class Speaker {
     }
 
     const utterance = new SpeechSynthesisUtterance(this.items[this.index].text)
-    this.fetchOptions()
+    // この時点の設定で読む。読み上げ中に設定が変わっても、この行は読み直さない
     utterance.volume = this.options.volume
     utterance.rate = this.options.rate
     utterance.pitch = this.options.pitch
@@ -140,21 +165,5 @@ export class Speaker {
     this.isPlaying = false
     this.utterance = null
     this.onStop?.(reason)
-  }
-
-  private fetchOptions() {
-    chrome.storage.local.get(["VOLUME", "RATE", "PITCH"], (r) => {
-      const volume = Number(r.VOLUME)
-      if (r.VOLUME && !isNaN(volume) && volume >= 0 && volume <= 1)
-        this.options.volume = volume
-
-      const rate = Number(r.RATE)
-      if (r.RATE && !isNaN(rate) && rate >= 0.1 && rate <= 10)
-        this.options.rate = rate
-
-      const pitch = Number(r.PITCH)
-      if (r.PITCH && !isNaN(pitch) && pitch >= 0 && pitch <= 2)
-        this.options.pitch = pitch
-    })
   }
 }

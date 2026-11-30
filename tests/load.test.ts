@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { load } from "../content_scripts/load"
+import { stubChromeStorage } from "./chrome_storage"
 import {
   type FakeSpeechSynthesis,
   fireEnd,
@@ -9,13 +10,16 @@ import {
   EPISODE_URL,
   SHORT_URL,
   TOP_URL,
+  flushPromises,
   loadFixture,
   parseHtml,
 } from "./helpers"
 
+let storage: ReturnType<typeof stubChromeStorage>
+
 beforeEach(() => {
-  // Speaker が設定の読み込みに使う chrome.storage をモックする
-  vi.stubGlobal("chrome", { storage: { local: { get: vi.fn() } } })
+  // Speaker が設定の読み込みに使う chrome.storage を偽物にする
+  storage = stubChromeStorage()
 })
 
 afterEach(() => {
@@ -103,8 +107,15 @@ describe("再生ボタン", () => {
     synth = stubSpeechSynthesis()
   })
 
-  it("クリックするたびに Play → Pause → Play と切り替わり、再生と一時停止をする", () => {
+  /** 本文ページに再生ボタンを追加し、保存済みの設定の読み込みが終わるまで待つ */
+  async function loadEpisode(): Promise<HTMLButtonElement> {
     const button = load(loadFixture("episode.html"), EPISODE_URL)!
+    await flushPromises()
+    return button
+  }
+
+  it("クリックするたびに Play → Pause → Play と切り替わり、再生と一時停止をする", async () => {
+    const button = await loadEpisode()
 
     button.click()
     expect(button.textContent).toBe("Pause")
@@ -124,8 +135,8 @@ describe("再生ボタン", () => {
     ])
   })
 
-  it("最後まで読み終えると Play に戻り、もう一度押すと先頭から読む", () => {
-    const button = load(loadFixture("episode.html"), EPISODE_URL)!
+  it("最後まで読み終えると Play に戻り、もう一度押すと先頭から読む", async () => {
+    const button = await loadEpisode()
 
     button.click()
     // 空行を除いた 5 行を読み終える
@@ -138,5 +149,37 @@ describe("再生ボタン", () => {
     button.click()
     expect(button.textContent).toBe("Pause")
     expect(synth.spokenTexts.at(-1)).toBe("これは一行目の文章です。")
+  })
+
+  it("設定の読み込み中に押しても Pause になり、読み込みが終わると保存されている設定で読み始める", async () => {
+    const responses = storage.holdGets()
+    const button = load(loadFixture("episode.html"), EPISODE_URL)!
+
+    button.click()
+
+    expect(button.textContent).toBe("Pause")
+    expect(synth.speak).not.toHaveBeenCalled()
+
+    responses[0]({ VOLUME: 0.5 })
+    await flushPromises()
+
+    expect(button.textContent).toBe("Pause")
+    expect(synth.spokenTexts).toEqual(["これは一行目の文章です。"])
+    expect(synth.last.volume).toBe(0.5)
+  })
+
+  it("設定の読み込み中に Pause を押すと、読み込みが終わっても読み始めない", async () => {
+    const responses = storage.holdGets()
+    const button = load(loadFixture("episode.html"), EPISODE_URL)!
+
+    button.click()
+    button.click()
+    expect(button.textContent).toBe("Play")
+
+    responses[0]({})
+    await flushPromises()
+
+    expect(button.textContent).toBe("Play")
+    expect(synth.speak).not.toHaveBeenCalled()
   })
 })
