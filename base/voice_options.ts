@@ -52,11 +52,20 @@ const LEGACY_VOLUME_MAX = 10
 const STORAGE_KEY_LIST = VOICE_OPTION_NAMES.map((name) => STORAGE_KEYS[name])
 
 /**
+ * 旧ポップアップ（0〜10）の音量を 0〜1 にする
+ *
+ * 1.1 / 10 = 0.11000000000000001 のような小数の誤差がポップアップに表示されないよう、小数 3 桁に丸める
+ */
+function fromLegacyVolume(raw: number): number {
+  return Math.round((raw / LEGACY_VOLUME_MAX) * 1000) / 1000
+}
+
+/**
  * storage に保存されている値から設定の値を1つ作る
  *
  * - 保存されていない、数値でない（文字列・NaN・Infinity など）、範囲外のときは既定値にする
  * - 0 も範囲内であればそのまま使う
- * - 音量が 1 より大きく 10 以下のときは、旧ポップアップ（0〜10）で保存された値とみなして 1/10 にする
+ * - 音量が 1 より大きく 10 以下のときは、旧ポップアップ（0〜10）で保存された値とみなして 1/10 にする（小数 3 桁に丸める）
  */
 export function parseVoiceOption(name: VoiceOptionName, raw: unknown): number {
   if (typeof raw !== "number" || !Number.isFinite(raw)) {
@@ -66,7 +75,7 @@ export function parseVoiceOption(name: VoiceOptionName, raw: unknown): number {
   const { min, max } = VOICE_OPTION_RANGES[name]
   const value =
     name === "volume" && raw > max && raw <= LEGACY_VOLUME_MAX
-      ? raw / LEGACY_VOLUME_MAX
+      ? fromLegacyVolume(raw)
       : raw
   if (value < min || value > max) return DEFAULT_VOICE_OPTIONS[name]
 
