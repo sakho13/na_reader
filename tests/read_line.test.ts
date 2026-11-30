@@ -12,6 +12,10 @@ describe("readLine", () => {
     expect(readLine(line("<p>　一行目。</p>"))).toBe("一行目。")
   })
 
+  it("コメントは読まない", () => {
+    expect(readLine(line("<p>前<!-- コメント -->後</p>"))).toBe("前後")
+  })
+
   describe("ルビ", () => {
     it("<rp> のあるルビはルビで読む", () => {
       expect(
@@ -39,6 +43,16 @@ describe("readLine", () => {
       ).toBe("彼はまほうを使った。")
     })
 
+    it("ルビの中に空白や改行があってもルビで読む", () => {
+      expect(
+        readLine(
+          line(
+            "<p><ruby>\n<rb>漢字</rb>\n<rp>(</rp><rt>かんじ</rt><rp>)</rp>\n</ruby></p>",
+          ),
+        ),
+      ).toBe("かんじ")
+    })
+
     it("<rt> の無いルビは親文字を読む", () => {
       expect(readLine(line("<p>彼は<ruby>魔法</ruby>を使った。</p>"))).toBe(
         "彼は魔法を使った。",
@@ -62,6 +76,14 @@ describe("readLine", () => {
           ),
         ),
       ).toBe("「傍点」")
+    })
+
+    it("複数の文字にまとめて振られた傍点も親文字を読む", () => {
+      expect(
+        readLine(
+          line("<p><ruby>傍点<rp>(</rp><rt>・・</rt><rp>)</rp></ruby></p>"),
+        ),
+      ).toBe("傍点")
     })
 
     it("複数のルビが並ぶ行はそれぞれルビで読む", () => {
