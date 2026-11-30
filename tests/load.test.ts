@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { load } from "../content_scripts/load"
 import {
+  type FakeSpeechSynthesis,
+  fireEnd,
+  stubSpeechSynthesis,
+} from "./fake_speech"
+import {
   EPISODE_URL,
   SHORT_URL,
   TOP_URL,
@@ -88,5 +93,49 @@ describe("load", () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("本文が見つかりません"),
     )
+  })
+})
+
+describe("再生ボタン", () => {
+  let synth: FakeSpeechSynthesis
+
+  beforeEach(() => {
+    synth = stubSpeechSynthesis()
+  })
+
+  it("クリックするたびに Play → Pause → Play と切り替わり、再生と一時停止をする", () => {
+    const button = load(loadFixture("episode.html"), EPISODE_URL)!
+
+    button.click()
+    expect(button.textContent).toBe("Pause")
+    expect(synth.spokenTexts).toEqual(["これは一行目の文章です。"])
+
+    button.click()
+    expect(button.textContent).toBe("Play")
+    expect(synth.cancel).toHaveBeenCalledOnce()
+
+    button.click()
+    expect(button.textContent).toBe("Pause")
+    // 止めた行から読み直す
+    expect(synth.spokenTexts).toEqual([
+      "これは一行目の文章です。",
+      "これは一行目の文章です。",
+    ])
+  })
+
+  it("最後まで読み終えると Play に戻り、もう一度押すと先頭から読む", () => {
+    const button = load(loadFixture("episode.html"), EPISODE_URL)!
+
+    button.click()
+    // 空行を除いた 5 行を読み終える
+    for (let i = 0; i < 5; i++) fireEnd(synth.last)
+
+    expect(synth.spokenTexts).toHaveLength(5)
+    expect(synth.spokenTexts.at(-1)).toBe("最後の行です。")
+    expect(button.textContent).toBe("Play")
+
+    button.click()
+    expect(button.textContent).toBe("Pause")
+    expect(synth.spokenTexts.at(-1)).toBe("これは一行目の文章です。")
   })
 })
