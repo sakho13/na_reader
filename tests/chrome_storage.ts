@@ -7,7 +7,7 @@ type ChangedListener = (changes: Changes, areaName: string) => void
 /**
  * chrome.storage を、メモリ上で読み書きする偽物に差し替える
  *
- * 実際の chrome.storage と同じく、local を書き換えると onChanged に変更（newValue / oldValue）を通知する。
+ * 実際の chrome.storage と同じく、local を書き換えると、値が変わったキーだけを onChanged に（newValue / oldValue で）通知する。
  * 後片付けは vi.unstubAllGlobals() で行う。
  *
  * @param initial chrome.storage.local に最初から保存されている値
@@ -30,8 +30,13 @@ export function stubChromeStorage(initial: Items = {}) {
   const set = vi.fn(async (values: Items) => {
     const changes: Changes = {}
     for (const [key, newValue] of Object.entries(values)) {
-      changes[key] =
-        key in items ? { oldValue: items[key], newValue } : { newValue }
+      if (key in items) {
+        // 実際の chrome.storage と同じく、値が変わらないキーは通知しない
+        if (JSON.stringify(items[key]) === JSON.stringify(newValue)) continue
+        changes[key] = { oldValue: items[key], newValue }
+      } else {
+        changes[key] = { newValue }
+      }
       items[key] = newValue
     }
     notify(changes)
