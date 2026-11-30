@@ -20,43 +20,64 @@ export function buildQueue(lines: HTMLCollection | Element[]): QueueItem[] {
 }
 
 /**
- * 1 行分の要素を読み上げる文字列にする
+ * 本文の 1 行（`<p>` など）を読み上げる文字列にする
+ *
+ * ルビ以外の要素（`<span>` など）も中身を読む。読むものが無い行は空文字を返す
  */
 export function readLine(line: Element): string {
-  const nodes = line.childNodes
-  const parse: string[] = []
+  return readNodes(line.childNodes)
+}
 
-  for (let j = 0; j < nodes.length; j++) {
-    const c = nodes.item(j)
+/**
+ * ノードを順に読み、つなげる
+ */
+function readNodes(nodes: NodeListOf<ChildNode>): string {
+  return Array.from(nodes, readNode).join("")
+}
 
-    if (c.nodeType === Node.TEXT_NODE && c.textContent) {
-      parse.push(textParser(c.textContent))
+/**
+ * 1 つのノードを読む。`<br>` や `<img>` のように文字の無い要素は空文字になる
+ */
+function readNode(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE)
+    return textParser(node.textContent ?? "")
+  // コメントなどは読まない
+  if (node.nodeType !== Node.ELEMENT_NODE) return ""
+  if (node.nodeName === "RUBY") return readRuby(node as Element)
+  return readNodes(node.childNodes)
+}
+
+/**
+ * ルビ要素を読む
+ *
+ * 親文字（`<rt>` / `<rp>` 以外の子ノード。`<rb>` の中身も含む）の代わりに、
+ * その後ろの `<rt>` を読む。`<rt>` が無いか空の場合は親文字を読む
+ */
+function readRuby(ruby: Element): string {
+  let text = ""
+  let base = ""
+
+  for (const node of Array.from(ruby.childNodes)) {
+    if (node.nodeName === "RP") continue
+    if (node.nodeName === "RT") {
+      text += pickReading(base, node.textContent ?? "")
+      base = ""
       continue
     }
-
-    if (c.nodeName === "BR") {
-      parse.push("")
-      continue
-    }
-
-    if (c.nodeName === "RUBY") {
-      const word = c.childNodes[0]?.textContent
-      const ruby = c.childNodes[2]?.textContent
-      if (word && ruby) {
-        if (ruby.includes("・")) {
-          // 傍点はルビではなく元の文字を読む
-          parse.push(textParser(word))
-        } else {
-          parse.push(textParser(ruby))
-        }
-      }
-      continue
-    }
-
-    console.warn("skipped text:", c.nodeName)
+    base += readNode(node)
   }
 
-  return parse.join("")
+  // 対応する <rt> の無い親文字はそのまま読む
+  return text + base
+}
+
+/**
+ * 親文字とルビのどちらを読むか決める
+ */
+function pickReading(base: string, ruby: string): string {
+  // 傍点はルビではなく元の文字を読む
+  if (ruby.includes("・")) return base
+  return textParser(ruby) || base
 }
 
 /**

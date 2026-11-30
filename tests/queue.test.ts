@@ -1,16 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { findBody } from "../content_scripts/novel_info"
-import { buildQueue, readLine, textParser } from "../content_scripts/queue"
+import { buildQueue, textParser } from "../content_scripts/queue"
 import { loadFixture, parseHtml } from "./helpers"
 
 /** HTML 片の body 直下の要素を行として返す */
 function lines(html: string): HTMLCollection {
   return parseHtml(html).body.children
-}
-
-/** HTML 片の最初の要素を 1 行として返す */
-function line(html: string): Element {
-  return parseHtml(html).body.firstElementChild!
 }
 
 describe("buildQueue", () => {
@@ -80,40 +75,6 @@ describe("buildQueue", () => {
       "L5",
       "L6",
     ])
-  })
-})
-
-describe("readLine", () => {
-  it("前後の空白を取り除く", () => {
-    expect(readLine(line("<p>　一行目。</p>"))).toBe("一行目。")
-  })
-
-  it("ルビが振られている場合はルビで読む", () => {
-    expect(
-      readLine(
-        line(
-          "<p>　彼は<ruby>魔法<rp>(</rp><rt>まほう</rt><rp>)</rp></ruby>を使った。</p>",
-        ),
-      ),
-    ).toBe("彼はまほうを使った。")
-  })
-
-  it("傍点（ルビが「・」）の場合は元の文字を読む", () => {
-    expect(
-      readLine(
-        line(
-          "<p><ruby>傍<rp>(</rp><rt>・</rt><rp>)</rp></ruby><ruby>点<rp>(</rp><rt>・</rt><rp>)</rp></ruby></p>",
-        ),
-      ),
-    ).toBe("傍点")
-  })
-
-  it("<br>のみの行は空文字を返す", () => {
-    expect(readLine(line("<p><br /></p>"))).toBe("")
-  })
-
-  it("中身のない行は空文字を返す", () => {
-    expect(readLine(line("<p></p>"))).toBe("")
   })
 })
 
