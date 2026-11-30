@@ -101,15 +101,6 @@ function init() {
   updBtn.addEventListener("click", () => {
     store()
   })
-  volumeInput.addEventListener("input", () => {
-    volumeInput.value = volumeInput.value
-  })
-  rateInput.addEventListener("input", () => {
-    rateInput.value = rateInput.value
-  })
-  pitchInput.addEventListener("input", () => {
-    pitchInput.value = pitchInput.value
-  })
 }
 
 init()
