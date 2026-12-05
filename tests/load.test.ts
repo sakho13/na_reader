@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { load } from "../content_scripts/load"
-import { EPISODE_URL, TOP_URL, loadFixture } from "./helpers"
+import {
+  type FakeSpeechSynthesis,
+  fireEnd,
+  stubSpeechSynthesis,
+} from "./fake_speech"
+import {
+  EPISODE_URL,
+  SHORT_URL,
+  TOP_URL,
+  loadFixture,
+  parseHtml,
+} from "./helpers"
 
 beforeEach(() => {
   // Speaker が設定の読み込みに使う chrome.storage をモックする
@@ -35,11 +46,41 @@ describe("load", () => {
     expect(doc.querySelectorAll("#na_reader_play_btn")).toHaveLength(1)
   })
 
-  it("作品トップページでは再生ボタンを追加しない", () => {
+  it("短編の本文ページでもタイトルの直後に再生ボタンを追加する", () => {
+    const doc = loadFixture("short.html")
+
+    const button = load(doc, SHORT_URL)
+
+    expect(button).not.toBeNull()
+    const title = doc.querySelector("h1.p-novel__title")!
+    expect(title.nextElementSibling).toBe(button)
+  })
+
+  it("前書き・後書きがある短編でも再生ボタンを追加する", () => {
+    const doc = loadFixture("short_with_preface_afterword.html")
+
+    expect(load(doc, SHORT_URL)).not.toBeNull()
+    expect(doc.querySelectorAll("#na_reader_play_btn")).toHaveLength(1)
+  })
+
+  it("作品トップページでは再生ボタンを追加せず、警告も出さない", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const doc = loadFixture("novel_top.html")
 
     expect(load(doc, TOP_URL)).toBeNull()
     expect(doc.querySelector("#na_reader_play_btn")).toBeNull()
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it("作品情報など本文の無い他のページでは再生ボタンを追加せず、警告も出さない", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const doc = parseHtml("<p>作品情報のページ</p>")
+
+    expect(
+      load(doc, "https://ncode.syosetu.com/novelview/infotop/ncode/n0000aa/"),
+    ).toBeNull()
+    expect(doc.querySelector("#na_reader_play_btn")).toBeNull()
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it("本文が見つからないときは警告を出し、再生ボタンを追加しない", () => {
@@ -52,5 +93,50 @@ describe("load", () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("本文が見つかりません"),
     )
+  })
+})
+
+describe("再生ボタン", () => {
+  let synth: FakeSpeechSynthesis
+
+  beforeEach(() => {
+    synth = stubSpeechSynthesis()
+  })
+
+  it("クリックするたびに Play → Pause → Play と切り替わり、再生と一時停止をする", () => {
+    const button = load(loadFixture("episode.html"), EPISODE_URL)!
+
+    button.click()
+    expect(button.textContent).toBe("Pause")
+    expect(synth.spokenTexts).toEqual(["これは一行目の文章です。"])
+
+    button.click()
+    expect(button.textContent).toBe("Play")
+    // 読み始めと一時停止で 1 回ずつ
+    expect(synth.cancel).toHaveBeenCalledTimes(2)
+
+    button.click()
+    expect(button.textContent).toBe("Pause")
+    // 止めた行から読み直す
+    expect(synth.spokenTexts).toEqual([
+      "これは一行目の文章です。",
+      "これは一行目の文章です。",
+    ])
+  })
+
+  it("最後まで読み終えると Play に戻り、もう一度押すと先頭から読む", () => {
+    const button = load(loadFixture("episode.html"), EPISODE_URL)!
+
+    button.click()
+    // 空行を除いた 5 行を読み終える
+    for (let i = 0; i < 5; i++) fireEnd(synth.last)
+
+    expect(synth.spokenTexts).toHaveLength(5)
+    expect(synth.spokenTexts.at(-1)).toBe("最後の行です。")
+    expect(button.textContent).toBe("Play")
+
+    button.click()
+    expect(button.textContent).toBe("Pause")
+    expect(synth.spokenTexts.at(-1)).toBe("これは一行目の文章です。")
   })
 })
