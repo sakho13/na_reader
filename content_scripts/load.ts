@@ -20,16 +20,22 @@ export function load(doc: Document, url: string): HTMLButtonElement | null {
   button.id = "na_reader_play_btn"
   button.textContent = "Play"
 
+  /** 読み上げ中は「Pause」、止まっているときは「Play」にする */
+  const updateButton = () => {
+    button.textContent = speaker.playing ? "Pause" : "Play"
+  }
+
+  // 最後まで読み終えたときなど、Speaker が自分で止まったときも表記を戻す
+  speaker.onStop = updateButton
+
   const toggleSpeak = () => {
-    if (speaker.paused || !speaker.initialized) {
-      // 再生する
-      speaker.resume()
-      button.textContent = "Stop"
-    } else {
-      // 一時停止する
+    if (speaker.playing) {
       speaker.pause()
-      button.textContent = "Play"
+    } else {
+      // 最後まで読み終えていたら先頭から読み直す
+      speaker.play()
     }
+    updateButton()
   }
 
   button.addEventListener("click", toggleSpeak)

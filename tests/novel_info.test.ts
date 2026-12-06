@@ -130,7 +130,7 @@ describe("findBody", () => {
     const body = findBody(loadFixture("episode_with_preface_afterword.html"))
 
     expect(body).not.toBeNull()
-    expect(buildQueue(body!.children)).toEqual([
+    expect(buildQueue(body!.children).map((item) => item.text)).toEqual([
       "本文の一行目です。",
       "本文の二行目です。",
     ])
